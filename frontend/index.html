@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AIAFS Monitor V1.0 - Prévision des Crues</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js"></script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
+            background: #111;
+            color: #fff;
+            line-height: 1.6;
+        }
+        .header {
+            background: linear-gradient(135deg, #1e3a8a 0%, #1e40af 100%);
+            padding: 24px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+        }
+        .header h1 { font-size: 28px; margin-bottom: 4px; }
+        .header p { color: #93c5fd; font-size: 14px; }
+        .header .info {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 16px;
+            font-size: 12px;
+        }
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 24px;
+        }
+        .status-banner {
+            background: #dc2626;
+            border-left: 4px solid #991b1b;
+            padding: 16px;
+            border-radius: 8px;
+            margin-bottom: 24px;
+            animation: pulse 2s infinite;
+            display: none;
+        }
+        .status-banner.show { display: block; }
+        .status-banner.info { background: #2563eb; border-left-color: #1e40af; }
+        .status-banner.warning { background: #ea580c; border-left-color: #7c2d12; }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.8; }
+        }
+        .grid {
+            display: grid;
+            grid-template-columns: 2fr 1fr;
+            gap: 24px;
+            margin-bottom: 24px;
+        }
+        .card {
+            background: #1f2937;
+            border-radius: 12px;
+            padding: 20px;
+            border: 1px solid #374151;
+        }
+        .card h2 { font-size: 18px; margin-bottom: 16px; color: #e5e7eb; }
+        #map { height: 400px; border-radius: 8px; margin-bottom: 12px; }
+        .kpis {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+        }
+        .kpi {
+            background: #111;
+            padding: 16px;
+            border-radius: 8px;
+            border-left: 3px solid #3b82f6;
+        }
+        .kpi.rising { border-left-color: #dc2626; }
+        .kpi.falling { border-left-color: #10b981; }
+        .kpi label { font-size: 12px; color: #9ca3af; text-transform: uppercase; }
+        .kpi .value { font-size: 24px; font-weight: bold; margin-top: 8px; }
+        .trend { font-size: 14px; margin-top: 4px; }
+        #chart-container {
+            position: relative;
+            height: 300px;
+            margin-bottom: 24px;
+        }
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 16px;
+            margin-bottom: 24px;
+        }
+        .stat-card {
+            background: #1f2937;
+            padding: 16px;
+            border-radius: 8px;
+            border: 1px solid #374151;
+            text-align: center;
+        }
+        .stat-label { font-size: 12px; color: #9ca3af; margin-bottom: 8px; }
+        .stat-value { font-size: 28px; font-weight: bold; color: #3b82f6; }
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #9ca3af;
+        }
+        .spinner {
+            border: 3px solid #374151;
+            border-top: 3px solid #3b82f6;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 20px auto;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .error {
+            background: #991b1b;
+            border: 1px solid #dc2626;
+            color: #fca5a5;
+            padding: 16px;
+            border-radius: 8px;
+            margin-bottom: 24px;
+        }
+        .button {
+            background: #3b82f6;
+            color: white;
+            padding: 8px 16px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .button:hover { background: #2563eb; }
+        .status-normal { color: #10b981; }
+        .status-warning { color: #f59e0b; }
+        .status-alert { color: #dc2626; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>⚠️ AIAFS Monitor V1.0</h1>
+        <p>Tableau de bord de prévision des crues - Liane à Boulogne-sur-Mer</p>
+        <div class="info">
+            <span>🏢 API: <strong>http://localhost:8000</strong></span>
+            <span id="time">--:--:--</span>
+            <span id="status">● En ligne</span>
+        </div>
+    </div>
+
+    <div class="container">
+        <div id="alert-banner"></div>
+
+        <div class="grid">
+            <div class="card">
+                <h2>📍 Localisation</h2>
+                <div id="map"></div>
+                <p style="font-size: 12px; color: #9ca3af; margin-top: 8px;">Liane à Boulogne-sur-Mer (50.74°N, 1.61°E)</p>
+            </div>
+            <div class="card">
+                <h2>📊 Indicateurs Clés</h2>
+                <div class="kpis" id="kpis">
+                    <div class="loading">Chargement...</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>💧 Hydrogramme Prédictif (5h)</h2>
+            <div id="chart-container">
+                <canvas id="chart"></canvas>
+            </div>
+        </div>
+
+        <div class="stats" id="stats">
+            <div class="stat-card">
+                <div class="stat-label">Niveau Actuel</div>
+                <div class="stat-value">--</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Min 24h</div>
+                <div class="stat-value">--</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Max 24h</div>
+                <div class="stat-value">--</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Tendance</div>
+                <div class="stat-value">--</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = 'http://localhost:8000';
+        let chart = null;
+
+        // Initialiser la carte
+        function initMap() {
+            const map = L.map('map').setView([50.7394, 1.6104], 10);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap',
+                maxZoom: 19
+            }).addTo(map);
+            
+            L.circleMarker([50.7394, 1.6104], {
+                radius: 10,
+                fillColor: '#10b981',
+                color: '#fff',
+                weight: 2,
+                opacity: 1,
+                fillOpacity: 0.8
+            }).addTo(map).bindPopup('Liane à Boulogne');
+            
+            return map;
+        }
+
+        // Mettre à jour l'heure
+        function updateTime() {
+            const now = new Date();
+            document.getElementById('time').textContent = now.toLocaleTimeString('fr-FR');
+        }
+        setInterval(updateTime, 1000);
+        updateTime();
+
+        // Charger les données
+        async function loadData() {
+            try {
+                console.log('Tentative de connexion à:', API_URL + '/api/dashboard');
+                const response = await fetch(API_URL + '/api/dashboard', {
+                    method: 'GET',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    }
+                });
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
+                
+                const data = await response.json();
+                console.log('Données reçues:', data);
+                
+                document.getElementById('status').innerHTML = '● <span class="status-normal">En ligne</span>';
+                updateUI(data);
+            } catch (error) {
+                console.error('Erreur API:', error.message);
+                document.getElementById('status').innerHTML = '● <span class="status-alert">Offline</span>';
+                showError('Impossible de se connecter à l\'API - ' + error.message);
+            }
+        }
+
+        function updateUI(data) {
+            // KPIs
+            const level = data.kpis.current_level;
+            const status = data.kpis.level_status;
+            const trend = data.kpis.trend;
+            
+            let statusClass = status === 'normal' ? 'normal' : status === 'vigilance' ? 'warning' : 'alert';
+            let statusText = status === 'normal' ? '🟢 Normal' : status === 'vigilance' ? '🟠 Vigilance' : '🔴 ALERTE';
+            
+            document.getElementById('kpis').innerHTML = `
+                <div class="kpi ${trend.direction === 'rising' ? 'rising' : 'falling'}">
+                    <label>Niveau Actuel</label>
+                    <div class="value status-${statusClass}">${level.toFixed(2)}m</div>
+                    <div class="trend">${statusText}</div>
+                </div>
+                <div class="kpi">
+                    <label>Tendance 24h</label>
+                    <div class="value">${trend.symbol}</div>
+                    <div class="trend">${trend.percentage > 0 ? '+' : ''}${trend.percentage.toFixed(1)}%</div>
+                </div>
+                <div class="kpi">
+                    <label>Vitesse Changement</label>
+                    <div class="value">${data.kpis.rate_of_change.toFixed(3)}</div>
+                    <div class="trend">m/h</div>
+                </div>
+                <div class="kpi">
+                    <label>Pic Estimé</label>
+                    <div class="value">${data.kpis.estimated_peak_time || 'N/A'}</div>
+                    <div class="trend">--</div>
+                </div>
+            `;
+
+            // Stats
+            document.querySelector('.stat-card:nth-child(1) .stat-value').textContent = level.toFixed(2) + 'm';
+            document.querySelector('.stat-card:nth-child(2) .stat-value').textContent = data.kpis.last_24h_min.toFixed(2) + 'm';
+            document.querySelector('.stat-card:nth-child(3) .stat-value').textContent = data.kpis.last_24h_max.toFixed(2) + 'm';
+            document.querySelector('.stat-card:nth-child(4) .stat-value').textContent = trend.symbol + ' ' + trend.percentage.toFixed(1) + '%';
+
+            // Hydrogramme
+            if (data.historical_data && data.predictions) {
+                updateChart(data.historical_data, data.predictions);
+            }
+
+            // Alertes
+            if (data.alerts.active_alerts && data.alerts.active_alerts.length > 0) {
+                showAlert(data.alerts);
+            }
+        }
+
+        function updateChart(historical, predictions) {
+            const ctx = document.getElementById('chart').getContext('2d');
+            
+            const historicalData = historical.map(h => ({
+                x: new Date(h.timestamp).toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit'}),
+                y: h.level_meters
+            }));
+
+            const predictionData = predictions.predictions.map(p => ({
+                x: new Date(p.predicted_timestamp).toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit'}),
+                y: p.predicted_level
+            }));
+
+            if (chart) chart.destroy();
+
+            chart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: [...historicalData, ...predictionData].map(d => d.x),
+                    datasets: [
+                        {
+                            label: 'Données réelles',
+                            data: historicalData.map(d => d.y),
+                            borderColor: '#3b82f6',
+                            backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                            borderWidth: 2,
+                            tension: 0.1,
+                            fill: true
+                        },
+                        {
+                            label: 'Prédictions ML',
+                            data: [...Array(historicalData.length).fill(null), ...predictionData.map(d => d.y)],
+                            borderColor: '#dc2626',
+                            borderDash: [5, 5],
+                            borderWidth: 2,
+                            tension: 0.1,
+                            fill: false
+                        },
+                        {
+                            label: 'Seuil d\'alerte (3.8m)',
+                            data: Array(historicalData.length + predictionData.length).fill(3.8),
+                            borderColor: '#dc2626',
+                            borderDash: [2, 2],
+                            borderWidth: 1,
+                            fill: false,
+                            pointRadius: 0
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            labels: { color: '#9ca3af' }
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: false,
+                            min: 1,
+                            max: 5,
+                            ticks: { color: '#9ca3af' },
+                            grid: { color: '#374151' }
+                        },
+                        x: {
+                            ticks: { color: '#9ca3af' },
+                            grid: { color: '#374151' }
+                        }
+                    }
+                }
+            });
+        }
+
+        function showAlert(alerts) {
+            const banner = document.getElementById('alert-banner');
+            if (alerts.active_alerts.length > 0) {
+                const alert = alerts.active_alerts[0];
+                const type = alert.alert_type;
+                banner.className = `status-banner show ${type === 'alert' ? '' : type === 'vigilance' ? 'warning' : 'info'}`;
+                banner.innerHTML = `<strong>${alert.message}</strong>`;
+            }
+        }
+
+        function showError(msg) {
+            const container = document.querySelector('.container');
+            const error = document.createElement('div');
+            error.className = 'error';
+            error.innerHTML = `<strong>⚠️ Erreur:</strong> ${msg}`;
+            container.insertBefore(error, container.firstChild);
+        }
+
+        // Initialiser
+        window.addEventListener('load', () => {
+            initMap();
+            loadData();
+            setInterval(loadData, 300000); // Rafraîchir toutes les 5 min
+        });
+    </script>
+</body>
+</html>
